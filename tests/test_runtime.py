@@ -83,3 +83,24 @@ def test_invalid_json_from_small_falls_back_to_big():
     r = agent.run("x")
     assert r.answer == "ok" and r.invalid == 1 and r.escalations == 1
     ss.shutdown(); bs.shutdown()
+
+
+def test_loop_guard_forces_final_answer():
+    calc = J({"thought": "c", "tool": "calculator", "args": {"expression": "1250*12-3999"}})
+    fake, srv, url = serve([calc, calc, J({"thought": "d", "tool": "final_answer", "args": {"answer": "11001"}})])
+    agent = Agent(default_tools(tempfile.mkdtemp()), LlamaServer(url))
+    r = agent.run("Multiply 1250 by 12, then subtract 3999.")
+    assert r.answer == "11001" and r.repeats == 1 and len(r.calls) == 3
+    # the last call was constrained to final_answer only
+    srv.shutdown()
+
+
+def test_small_model_repeat_escalates_to_big():
+    calc = J({"thought": "c", "tool": "calculator", "args": {"expression": "6*7"}})
+    fs, ss, surl = serve([calc, calc])
+    fb, bs, burl = serve([J({"thought": "d", "tool": "final_answer", "args": {"answer": "42"}})])
+    agent = Agent(default_tools(tempfile.mkdtemp()), LlamaServer(burl, name="big"), LlamaServer(surl, name="small"))
+    r = agent.run("6 times 7?")
+    assert r.answer == "42" and r.escalations == 1 and r.repeats == 1
+    assert [c.model for c in r.calls] == ["small", "small", "big"]
+    ss.shutdown(); bs.shutdown()

@@ -38,7 +38,7 @@ TASKS = [
     ("Which client is on the March invoice?", ["Dlamini"]),
     ("How much do 3 coffees and 2 muffins cost? Use prices.csv.", ["152"]),
     ("List the files in the invoices folder and tell me how many there are.", ["3"]),
-    ("Write a note called todo.txt that says 'call Mokoena Bakery', then confirm.", ["todo"]),
+    ("Write a note called todo.txt that says 'call Mokoena Bakery', then confirm.", "file:todo.txt"),
     ("What is the average of the jan and feb invoice totals?", ["1115"]),
     ("Price of a sandwich plus 15% VAT?", ["63.25"]),
 ]
@@ -78,12 +78,15 @@ def main() -> None:
     rows, solved = [], 0
     for i, (task, checks) in enumerate(TASKS[: a.tasks], 1):
         r = agent.run(task)
-        ok = r.answer is not None and all(c.lower() in r.answer.lower() for c in checks)
+        if isinstance(checks, str) and checks.startswith("file:"):
+            ok = os.path.exists(os.path.join(work, checks[5:]))   # judge by the effect, not the wording
+        else:
+            ok = r.answer is not None and all(c.lower() in r.answer.lower() for c in checks)
         solved += ok
         steps = len(r.calls)
         rows.append({
             "task": task, "ok": ok, "answer": r.answer, "wall_s": round(r.wall_s, 2),
-            "calls": steps, "escalations": r.escalations, "invalid": r.invalid,
+            "calls": steps, "escalations": r.escalations, "invalid": r.invalid, "repeats": r.repeats,
             "prompt_tokens": sum(c.prompt_tokens for c in r.calls),
             "cached_tokens": sum(c.cached_tokens for c in r.calls),
             "prompt_ms": sum(c.prompt_ms for c in r.calls),
@@ -108,6 +111,7 @@ def main() -> None:
           f"({100 * ct / (pt + ct) if pt + ct else 0:.0f}% reused)")
     print(f"invalid tool calls  : {sum(r['invalid'] for r in rows)} of {calls} model calls")
     print(f"escalations to big  : {sum(r['escalations'] for r in rows)}")
+    print(f"repeated calls caught: {sum(r['repeats'] for r in rows)}")
     if a.json:
         with open(a.json, "w") as f:
             json.dump(rows, f, indent=2)

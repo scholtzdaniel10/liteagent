@@ -45,11 +45,11 @@ class Brain:
             i += 1
         return a[:i]
 
-    def step(self, convo: list[dict], n_predict: int) -> tuple[dict | None, str, CallStats]:
+    def step(self, convo: list[dict], n_predict: int, schema: dict | None = None) -> tuple[dict | None, str, CallStats]:
         if self.server.cache:
             self.store.ensure(self.shared_prefix())
         prompt = self.server.render([{"role": "system", "content": self.system}] + convo)
-        text, st = self.server.complete(prompt, json_schema=self.schema, n_predict=n_predict)
+        text, st = self.server.complete(prompt, json_schema=schema or self.schema, n_predict=n_predict)
         return parse_step(text), text, st
 
 
@@ -60,6 +60,7 @@ class RunResult:
     calls: list[CallStats] = field(default_factory=list)
     escalations: int = 0
     invalid: int = 0
+    repeats: int = 0
     wall_s: float = 0.0
 
 
@@ -71,6 +72,8 @@ class Agent:
         self.big = Brain.make(big, tools, escalate=False, save_dir=slot_save_dir)
         self.small = Brain.make(small, tools, escalate=True, save_dir=slot_save_dir) if small else None
         self.max_steps, self.n_predict, self.verbose = max_steps, n_predict, verbose
+        # Grammar with only final_answer allowed: used to force a stuck model to finish.
+        self.finish_schema = step_schema([], allow_escalate=False)
 
     def _run_tool(self, step: dict) -> str:
         tool = self.tools.get(step["tool"])
@@ -81,23 +84,35 @@ class Agent:
         except TypeError as e:
             return f"error: bad arguments: {e}"
 
+    @staticmethod
+    def _sig(step: dict) -> str:
+        return step["tool"] + json.dumps(step["args"], sort_keys=True)
+
     def run(self, task: str) -> RunResult:
         t0 = time.perf_counter()
         res = RunResult(answer=None)
         convo = [{"role": "user", "content": task}]
+        results: dict[str, str] = {}   # call signature -> tool result, to catch loops
+        force_finish = False
         for _ in range(self.max_steps):
             step = None
+            schema = self.finish_schema if force_finish else None
             if self.small:
-                step, raw, st = self.small.step(convo, self.n_predict)
+                step, raw, st = self.small.step(convo, self.n_predict, schema)
                 res.calls.append(st)
                 if step is None:
                     res.invalid += 1
-                if step is None or step["tool"] == ESCALATE or (
-                        step["tool"] not in self.tools and step["tool"] != FINAL):
+                bad = step is None or step["tool"] == ESCALATE or (
+                    step["tool"] not in self.tools and step["tool"] != FINAL)
+                # A small model repeating an identical call is stuck: hand the step up.
+                if not bad and step["tool"] != FINAL and self._sig(step) in results:
+                    res.repeats += 1
+                    bad = True
+                if bad:
                     res.escalations += 1
                     step = None
             if step is None:
-                step, raw, st = self.big.step(convo, self.n_predict)
+                step, raw, st = self.big.step(convo, self.n_predict, schema)
                 res.calls.append(st)
                 if step is None:
                     res.invalid += 1
@@ -111,6 +126,18 @@ class Agent:
             if step["tool"] == FINAL:
                 res.answer = step["args"].get("answer", "")
                 break
-            convo.append({"role": "user", "content": "Tool result:\n" + self._run_tool(step)})
+            sig = self._sig(step)
+            if sig in results:
+                # Loop guard: do not re-run the tool. Remind the model of the result it
+                # already has, and from now on the grammar only allows final_answer.
+                res.repeats += 1
+                force_finish = True
+                convo.append({"role": "user", "content":
+                              f"You already ran this and got: {results[sig]}\n"
+                              "Do not repeat it. Give the final answer now using final_answer."})
+                continue
+            results[sig] = self._run_tool(step)
+            convo.append({"role": "user", "content": "Tool result:\n" + results[sig] +
+                          "\nIf this answers the task, call final_answer next."})
         res.wall_s = time.perf_counter() - t0
         return res

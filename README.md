@@ -11,9 +11,25 @@ not by changing the model. It sits on top of llama.cpp's `llama-server`.
 | 5. Agent loop | built, tested on fake server | Append-only conversation so the prompt prefix is reused every step |
 | 1. Expert streaming | not started | Run MoE models bigger than RAM (later; needs C++ work in llama.cpp) |
 
-On the fake server the cached run reused 94% of prompt tokens and cut simulated
-time-to-first-token from 0.46 s to 0.03 s per step. Real numbers come from the
-first run on a real model.
+## First real run (2026-11-05)
+
+Laptop: i7-13620H, 32 GB DDR5-5200 dual channel, CPU only (6 threads).
+Model: Qwen2.5-Coder-1.5B-Instruct Q8_0, llama.cpp b12125, 10 bench tasks.
+
+| Metric | Caching off | liteagent caching | Change |
+| --- | --- | --- | --- |
+| Total time, 10 tasks | 420.1 s | 113.4 s | 3.7x faster |
+| Median task | 52.4 s | 11.5 s | 4.6x faster |
+| Wait before each step | 4.71 s | 0.35 s | 13x shorter |
+| Prompt tokens processed | 26,905 | 1,281 (94% reused) | 21x less work |
+| Generation speed | 25.5 tok/s | 25.8 tok/s | same (bandwidth-bound) |
+| Invalid tool calls | 0 / 65 | 0 / 57 | grammar works |
+| Tasks solved | 3 / 10 | 4 / 10 | model too small |
+
+Failures were the 1.5B model repeating the same tool call until the step limit.
+v0.2 adds a loop guard: a repeated call is not re-run, the model is reminded of
+the result, and the grammar then only allows `final_answer` (with a small model,
+the step is handed to the big model instead).
 
 ## Run it on Windows (laptop or mini PC)
 
