@@ -1,0 +1,32 @@
+[package]
+name = "liteagent"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Local LLM agent runtime: prefix cache, tool grammar, cascade, and loop guard"
+readme = "README.md"
+
+# Versions match legate-rust [workspace.dependencies] where those crates were
+# shared. Everything else is pinned here. This package does not depend on any
+# legate-* crate.
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+futures-core = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+tempfile = "3"
+tokio = { version = "1", features = ["net"] }
+
+[[bin]]
+name = "liteagent-bench"
+path = "src/bin/liteagent-bench.rs"
